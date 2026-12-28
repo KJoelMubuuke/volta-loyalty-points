@@ -51,8 +51,9 @@ jobs:
           wp config create --dbname=wordpress --dbuser=root --dbpass=ci-only --dbhost=127.0.0.1
           wp core install --url=http://localhost --title=Test --admin_user=admin --admin_email=admin@example.com --skip-email
           cp -r ../volta-loyalty-points wp-content/plugins/
-          wp plugin install woocommerce --activate
+          wp plugin install woocommerce
+          # Together, because WooCommerce redirects the first admin request after it is activated.
+          wp plugin activate woocommerce volta-loyalty-points
           wp option update woocommerce_currency UGX
-          wp plugin activate volta-loyalty-points
       - name: Place, refund and refuse real orders
         run: cd site && wp eval-file wp-content/plugins/volta-loyalty-points/tests/integration/orders.php
