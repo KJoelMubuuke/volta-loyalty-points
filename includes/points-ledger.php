@@ -11,11 +11,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'VLP_DB_VERSION', '1.0' );
 
+/**
+ * Full name of the ledger table.
+ */
 function vlp_ledger_table_name() {
 	global $wpdb;
 	return $wpdb->prefix . 'vlp_points_log';
 }
 
+/**
+ * Create or upgrade the ledger table.
+ */
 function vlp_create_ledger_table() {
 	global $wpdb;
 	$table_name      = vlp_ledger_table_name();
@@ -89,6 +95,21 @@ function vlp_adjust_points( $user_id, $delta, $reason = '', $order_id = 0 ) {
 	);
 	wp_cache_delete( $user_id, 'user_meta' );
 
+	return vlp_record_points_change( $user_id, $delta, $reason, $order_id );
+}
+
+/**
+ * Write one line in the ledger for a change that was just made.
+ *
+ * @param int    $user_id  Customer.
+ * @param int    $delta    Change in points.
+ * @param string $reason   Machine-readable reason.
+ * @param int    $order_id Related order, or 0.
+ * @return int The resulting balance.
+ */
+function vlp_record_points_change( $user_id, $delta, $reason, $order_id ) {
+	global $wpdb;
+
 	$balance = (int) get_user_meta( $user_id, 'vlp_loyalty_points', true );
 
 	$wpdb->insert(
@@ -110,8 +131,8 @@ function vlp_adjust_points( $user_id, $delta, $reason = '', $order_id = 0 ) {
 /**
  * Fetch recent ledger entries for a user, newest first.
  *
- * @param int $user_id
- * @param int $limit
+ * @param int $user_id Customer.
+ * @param int $limit   Most entries to return.
  * @return array
  */
 function vlp_get_points_log( $user_id, $limit = 20 ) {
@@ -120,7 +141,7 @@ function vlp_get_points_log( $user_id, $limit = 20 ) {
 
 	return $wpdb->get_results(
 		$wpdb->prepare(
-			"SELECT * FROM {$table} WHERE user_id = %d ORDER BY created_at DESC, id DESC LIMIT %d",
+			"SELECT * FROM {$table} WHERE user_id = %d ORDER BY created_at DESC, id DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Fixed table name.
 			(int) $user_id,
 			(int) $limit
 		)

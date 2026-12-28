@@ -10,7 +10,10 @@
     <arg name="colors"/>
     <arg value="sp"/>
 
-    <rule ref="WordPress"/>
+    <rule ref="WordPress">
+        <!-- The plugin has its own ledger table and needs atomic updates, which the WordPress API does not offer. -->
+        <exclude name="WordPress.DB.DirectDatabaseQuery"/>
+    </rule>
 
     <config name="minimum_supported_wp_version" value="6.0"/>
     <config name="text_domain" value="volta-loyalty-points"/>

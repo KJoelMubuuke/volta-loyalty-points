@@ -32,9 +32,9 @@ if (
 	\Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled()
 ) {
 	$hpos_meta_table = $wpdb->prefix . 'wc_orders_meta';
-	if ( $wpdb->get_var( "SHOW TABLES LIKE '{$hpos_meta_table}'" ) === $hpos_meta_table ) {
+	if ( $wpdb->get_var( "SHOW TABLES LIKE '{$hpos_meta_table}'" ) === $hpos_meta_table ) { // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Fixed table name.
 		$placeholders = implode( ',', array_fill( 0, count( $order_meta_keys ), '%s' ) );
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$hpos_meta_table} WHERE meta_key IN ({$placeholders})", $order_meta_keys ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$hpos_meta_table} WHERE meta_key IN ({$placeholders})", $order_meta_keys ) ); // phpcs:ignore WordPress.DB.PreparedSQL, WordPress.DB.PreparedSQLPlaceholders -- Fixed table name and generated placeholders.
 	}
 }
 
