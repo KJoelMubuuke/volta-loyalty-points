@@ -1,5 +1,7 @@
 # Volta Loyalty Points
 
+[![CI](https://github.com/KJoelMubuuke/volta-loyalty-points/actions/workflows/ci.yml/badge.svg)](https://github.com/KJoelMubuuke/volta-loyalty-points/actions/workflows/ci.yml)
+
 WordPress plugin that awards loyalty points to WooCommerce customers, lets them redeem points for a checkout discount, and exposes a live balance via the REST API and a React widget on the My Account dashboard.
 
 ## Requirements
@@ -24,22 +26,15 @@ WordPress plugin that awards loyalty points to WooCommerce customers, lets them 
 
 ## Architecture
 
-```
-volta-loyalty-points/
-├── volta-loyalty-points.php   # Bootstrap, award logic, refund/cancel clawback, widget mount + enqueue
-├── includes/
-│   ├── points-ledger.php      # Ledger table schema + vlp_adjust_points() atomic balance helper
-│   ├── redemption.php         # Cart/checkout redemption: apply form, discount fee, order-time deduction
-│   ├── admin-profile.php      # Balance + activity ledger on the Edit User screen
-│   └── rest-api.php           # REST route registration and callback
-├── uninstall.php              # Removes all plugin data on deletion
-└── assets/
-    ├── js/
-    │   └── account-widget.js  # React widget (uses wp.element — no build step)
-    └── css/
-        ├── account-widget.css # My Account widget styles
-        └── redeem-widget.css  # Cart/checkout redemption widget styles
-```
+| Folder | Responsibility |
+|---|---|
+| `src/domain` | The rules: how points are earned and how many can be spent. No WordPress code. |
+| `src/application` | What happens to points when an order is placed, completed or refunded |
+| `src/infrastructure` | Adapters for the WordPress database and WooCommerce orders |
+| `includes` | WordPress hooks, screens and the REST route |
+| `assets` | React widget (uses `wp.element`, so there is no build step) and styles |
+
+Dependencies point inwards, so the rules can be tested in milliseconds without WordPress.
 
 ### REST API
 
@@ -72,7 +67,9 @@ A widget on the cart and checkout pages (`includes/redemption.php`) lets a logge
 
 1. **Apply** — a same-page form (processed on `template_redirect`, not `admin-post.php`, so `WC()->session`/`WC()->cart` are guaranteed to be initialised) stores the requested point count in the WooCommerce session.
 2. **Discount** — `woocommerce_cart_calculate_fees` reads the session value, re-clamps it against the customer's *live* balance and 50%-of-subtotal cap, and adds a negative fee (`Volta Rewards (N points)`). Re-clamping on every recalculation means a stale session value, or a balance spent elsewhere in another tab, can never over-discount an order.
-3. **Deduction** — on `woocommerce_checkout_order_processed`, the same clamp is re-applied one final time and the points are permanently deducted via `vlp_adjust_points()`. The amount actually deducted is stored on the order (`_vlp_points_redeemed_amount`) so a later refund/cancel knows exactly how much to restore.
+3. **Deduction**: when the order is placed, before payment, exactly the points behind the discount are taken. One SQL statement checks and changes the balance, so points spent in another tab cannot be used twice. If they are gone, the order is cancelled and the customer is asked to try again.
+
+This works in both the classic and the block-based checkout. If a payment fails and the customer places the order again, only the difference is taken or returned. The widget for applying points appears on the classic cart and checkout pages only.
 
 ### Refunds & Cancellations
 
@@ -81,7 +78,7 @@ A widget on the cart and checkout pages (`includes/redemption.php`) lets a logge
 - Claws back `_vlp_points_awarded_amount` if the order had awarded points (flagged via `_vlp_points_clawed_back` so it only happens once)
 - Restores `_vlp_points_redeemed_amount` if the order had consumed points (flagged via `_vlp_points_restored`)
 
-**Known simplification:** any refund — full or partial — triggers a full reversal. Proportional clawback for partial refunds is out of scope.
+**Known simplification:** WooCommerce changes the status only for a full refund, so a partial refund does not change any points.
 
 ### Points Ledger
 
@@ -100,6 +97,16 @@ The last 20 entries for a user are shown on **Users → Edit User**, each with t
 ## Checking a User's Balance (wp-admin)
 
 **Users → Edit User → "Volta Rewards"** section — shows the current balance and a recent-activity ledger (date, change, balance after, reason, linked order).
+
+## Tests
+
+```bash
+composer install
+composer test   # rules and use cases
+composer lint   # WordPress coding standards
+```
+
+CI also installs WordPress and WooCommerce, then places, completes, refunds and refuses real orders ([orders.php](tests/integration/orders.php)).
 
 ## Testing the REST Endpoint
 

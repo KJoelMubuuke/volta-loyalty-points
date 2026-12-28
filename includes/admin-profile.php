@@ -9,6 +9,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+/**
+ * Turn a stored reason into readable text.
+ *
+ * @param string $reason Machine-readable reason.
+ */
 function vlp_format_reason( $reason ) {
 	$labels = array(
 		'order_completed'             => __( 'Order completed', 'volta-loyalty-points' ),
@@ -20,6 +25,11 @@ function vlp_format_reason( $reason ) {
 	return isset( $labels[ $reason ] ) ? $labels[ $reason ] : $reason;
 }
 
+/**
+ * Show the balance and recent activity to administrators.
+ *
+ * @param WP_User $user The user being edited.
+ */
 function vlp_render_user_profile_ledger( $user ) {
 	if ( ! current_user_can( 'edit_users' ) || ! class_exists( 'WooCommerce' ) ) {
 		return;

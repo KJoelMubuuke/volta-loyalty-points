@@ -16,25 +16,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * How many points the given (or current) user has available right now.
+ *
+ * @param int $user_id Customer, or 0 for the current user.
  */
 function vlp_get_user_balance( $user_id = 0 ) {
 	$user_id = $user_id ? (int) $user_id : get_current_user_id();
 	return (int) get_user_meta( $user_id, 'vlp_loyalty_points', true );
-}
-
-/**
- * Cap a requested point redemption to what's actually usable: the user's
- * live balance, and no more than VLP_MAX_REDEEM_PERCENT of the cart subtotal
- * (so points can never reduce an order to zero).
- */
-function vlp_clamp_redeemable_points( $requested_points, $user_id, $cart_subtotal ) {
-	$requested_points = max( 0, (int) $requested_points );
-	$max_by_balance   = vlp_get_user_balance( $user_id );
-
-	$max_discount_ugx = (float) $cart_subtotal * ( VLP_MAX_REDEEM_PERCENT / 100 );
-	$max_by_cart      = (int) floor( $max_discount_ugx / VLP_REDEEM_VALUE_UGX );
-
-	return max( 0, min( $requested_points, $max_by_balance, $max_by_cart ) );
 }
 
 /**
@@ -80,6 +67,8 @@ add_action( 'template_redirect', 'vlp_process_redemption_form' );
  * Apply the redemption as a negative cart fee. Re-validated against the
  * live balance and cart subtotal on every recalculation, so a stale session
  * value (or a balance spent elsewhere in the meantime) can never over-discount.
+ *
+ * @param WC_Cart $cart The cart being totalled.
  */
 function vlp_apply_redemption_fee( $cart ) {
 	if ( is_admin() && ! defined( 'DOING_AJAX' ) ) {
@@ -95,7 +84,7 @@ function vlp_apply_redemption_fee( $cart ) {
 	}
 
 	$user_id = get_current_user_id();
-	$points  = vlp_clamp_redeemable_points( $requested, $user_id, $cart->get_subtotal() );
+	$points  = VLP_Points_Policy::redeemable( $requested, vlp_get_user_balance( $user_id ), (float) $cart->get_subtotal() );
 
 	if ( $points <= 0 ) {
 		WC()->session->set( 'vlp_redeemed_points', 0 );
@@ -107,7 +96,7 @@ function vlp_apply_redemption_fee( $cart ) {
 		WC()->session->set( 'vlp_redeemed_points', $points );
 	}
 
-	$discount = $points * VLP_REDEEM_VALUE_UGX;
+	$discount = VLP_Points_Policy::discount( $points );
 
 	$cart->add_fee(
 		sprintf(
@@ -122,46 +111,45 @@ function vlp_apply_redemption_fee( $cart ) {
 add_action( 'woocommerce_cart_calculate_fees', 'vlp_apply_redemption_fee' );
 
 /**
- * When the order is actually placed, permanently deduct the redeemed points
- * (re-clamped one last time against the live balance) and record the amount
- * on the order so a later refund/cancel can restore it.
+ * Take the points when the order is placed, before payment.
+ *
+ * The session holds exactly the points behind the discount on this order. If
+ * the customer has spent them elsewhere in the meantime, the order is stopped
+ * instead of giving a discount that nobody paid for.
+ *
+ * @param WC_Order $order The order being placed.
+ * @throws Exception Shown to the customer by WooCommerce.
  */
-function vlp_deduct_points_on_order_created( $order_id ) {
-	if ( ! is_user_logged_in() || ! function_exists( 'WC' ) || ! WC()->session ) {
+function vlp_redeem_points_for_order( $order ) {
+	if ( ! WC()->session ) {
 		return;
 	}
 
-	$requested = (int) WC()->session->get( 'vlp_redeemed_points', 0 );
-	if ( $requested <= 0 ) {
-		return;
-	}
-
-	$order = wc_get_order( $order_id );
-	if ( ! $order ) {
-		return;
-	}
-
-	$user_id = $order->get_customer_id();
-	if ( ! $user_id ) {
-		return;
-	}
-
-	if ( $order->get_meta( '_vlp_points_redeemed_amount' ) ) {
-		WC()->session->set( 'vlp_redeemed_points', 0 );
-		return;
-	}
-
-	$points = vlp_clamp_redeemable_points( $requested, $user_id, (float) $order->get_subtotal() );
-
-	if ( $points > 0 ) {
-		vlp_adjust_points( $user_id, -$points, 'redeemed_at_checkout', $order_id );
-		$order->update_meta_data( '_vlp_points_redeemed_amount', $points );
-		$order->save();
-	}
-
+	$points = is_user_logged_in() ? (int) WC()->session->get( 'vlp_redeemed_points', 0 ) : 0;
 	WC()->session->set( 'vlp_redeemed_points', 0 );
+
+	try {
+		vlp_order_points()->redeem( new VLP_Woo_Order( $order ), $points );
+	} catch ( VLP_Insufficient_Points $e ) {
+		// Cancelled, because a pending order could still be paid at the discounted price.
+		$order->update_status( 'cancelled', __( 'The customer no longer had enough points.', 'volta-loyalty-points' ) );
+		throw new Exception( esc_html__( 'Your points balance has changed. Please check your order and try again.', 'volta-loyalty-points' ) );
+	}
 }
-add_action( 'woocommerce_checkout_order_processed', 'vlp_deduct_points_on_order_created' );
+// The block-based checkout passes the order itself.
+add_action( 'woocommerce_store_api_checkout_order_processed', 'vlp_redeem_points_for_order' );
+
+/**
+ * The classic checkout passes the order as its third argument.
+ *
+ * @param int      $order_id Order ID.
+ * @param array    $data     Posted checkout data.
+ * @param WC_Order $order    The order being placed.
+ */
+function vlp_redeem_points_at_classic_checkout( $order_id, $data, $order ) {
+	vlp_redeem_points_for_order( $order );
+}
+add_action( 'woocommerce_checkout_order_processed', 'vlp_redeem_points_at_classic_checkout', 10, 3 );
 
 /**
  * Render the redemption widget on the cart and checkout pages.
@@ -177,7 +165,7 @@ function vlp_render_redemption_widget() {
 	}
 
 	$applied = WC()->session ? (int) WC()->session->get( 'vlp_redeemed_points', 0 ) : 0;
-	$value   = $balance * VLP_REDEEM_VALUE_UGX;
+	$value   = VLP_Points_Policy::discount( $balance );
 
 	echo '<div class="vlp-redeem-widget">';
 	echo '<p class="vlp-redeem-balance">' . sprintf(
@@ -222,6 +210,9 @@ function vlp_render_redemption_widget() {
 add_action( 'woocommerce_before_cart_totals', 'vlp_render_redemption_widget' );
 add_action( 'woocommerce_before_checkout_form', 'vlp_render_redemption_widget' );
 
+/**
+ * Load the widget styles on the cart and checkout pages only.
+ */
 function vlp_enqueue_redemption_styles() {
 	if ( ! function_exists( 'is_cart' ) || ! function_exists( 'is_checkout' ) ) {
 		return;

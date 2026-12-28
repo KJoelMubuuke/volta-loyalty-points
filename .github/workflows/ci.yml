@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ["8.0", "8.3"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+      - run: composer install --no-interaction --prefer-dist
+      - run: composer test
+      - run: composer lint
+
+  woocommerce:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+          MYSQL_DATABASE: wordpress
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-only"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: volta-loyalty-points
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: mysqli
+          tools: wp-cli
+      - name: Install WordPress, WooCommerce and this plugin
+        run: |
+          mkdir site && cd site
+          wp core download
+          wp config create --dbname=wordpress --dbuser=root --dbpass=ci-only --dbhost=127.0.0.1
+          wp core install --url=http://localhost --title=Test --admin_user=admin --admin_email=admin@example.com --skip-email
+          cp -r ../volta-loyalty-points wp-content/plugins/
+          wp plugin install woocommerce
+          # Together, because WooCommerce redirects the first admin request after it is activated.
+          wp plugin activate woocommerce volta-loyalty-points
+          wp option update woocommerce_currency UGX
+      - name: Place, refund and refuse real orders
+        run: cd site && wp eval-file wp-content/plugins/volta-loyalty-points/tests/integration/orders.php

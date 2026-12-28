@@ -30,16 +30,15 @@ add_action( 'rest_api_init', 'vlp_register_rest_routes' );
 /**
  * Return the current user's loyalty point balance.
  *
- * @param WP_REST_Request $request Request object.
  * @return WP_REST_Response
  */
-function vlp_rest_get_points( $request ) {
+function vlp_rest_get_points() {
 	$user_id = get_current_user_id();
 	$points  = (int) get_user_meta( $user_id, 'vlp_loyalty_points', true );
 
 	return new WP_REST_Response(
 		array(
-			'points'             => $points,
+			'points'              => $points,
 			'points_per_ugx_1000' => 1,
 		),
 		200
